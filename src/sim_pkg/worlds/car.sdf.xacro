@@ -1,0 +1,238 @@
+<?xml version="1.0"?>
+<sdf version="1.10" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <!--自变量========================================================-->
+    <!--车身尺寸-->
+    <xacro:property name="body_length" value="3.5"/>
+    <xacro:property name="body_width" value="2.8"/>
+    <xacro:property name="body_height" value="1"/>
+
+    <xacro:property name="body_mass" value="500"/>
+    <!--离地间隙-->
+    <xacro:property name="clearance" value="0.4"/>
+
+    <!--轮子参数-->
+    <xacro:property name="wheel_r" value="0.75"/>
+    <xacro:property name="wheel_w" value="0.4"/>
+
+    <xacro:property name="steering_outward_limit" value="${pi/6}"/><!--单个轮子向外限位-->
+    <xacro:property name="steering_inward_limit" value="${pi/6}"/><!--单个轮子向内限位-->
+
+    <xacro:property name="front_wheel_torque_limit" value="2000.0"/><!--前轮扭矩限制-->
+    <xacro:property name="rear_wheel_torque_limit" value="2000.0"/><!--后轮扭矩限制-->
+    <xacro:property name="wheel_speed_limit" value="80"/><!--轮子角速度限制-->
+
+    <xacro:property name="wheel_mass" value="3"/>
+    <xacro:property name="friction1" value="1"/><!--轮子转动方向的滑动摩擦系数-->
+    <xacro:property name="friction2" value="1"/><!--轮子切向方向的滑动摩擦系数-->
+    <!--组合参数-->
+    <xacro:property name="K1" value="2.8"/><!--前轮轮距-->
+    <xacro:property name="K2" value="2.8"/><!--后轮轮距-->
+    <xacro:property name="L" value="3"/><!--轴距-->
+    <!--因变量========================================================-->
+    <!-- 组合尺寸 -->
+    <xacro:property name="body_size"
+                    value="${body_length} ${body_width} ${body_height}"/>
+
+<!--宏=================================================================-->
+    <!--轮==================================================-->
+    <xacro:macro name="wheel" params="name parent x side torque_limit">
+        <xacro:property name="i_axial"
+                    value="${wheel_mass * wheel_r**2 / 2}"/>
+        <xacro:property name="i_radial"
+                        value="${wheel_mass * (3 * wheel_r**2 + wheel_w**2) / 12}"/>
+        
+        <link name="${name}_wheel">
+            <pose>${x} ${side * (L/2+wheel_w/2)} ${wheel_r} 0 0 0</pose>
+            <inertial>
+                <mass>${wheel_mass}</mass>
+                <inertia>
+                    <ixx>${i_radial}</ixx>
+                    <iyy>${i_axial}</iyy>
+                    <izz>${i_radial}</izz>
+                    <ixy>0</ixy>
+                    <ixz>0</ixz>
+                    <iyz>0</iyz>
+                </inertia>
+            </inertial>
+            <visual name="${name}_visual">
+                <pose>0 0 0 ${pi/2} 0 0</pose>
+                <geometry>
+                    <cylinder>
+                        <radius>${wheel_r}</radius>
+                        <length>${wheel_w}</length>
+                    </cylinder>
+                </geometry>
+                <material>
+                    <ambient>0.1 0.1 0.1 1</ambient>
+                    <diffuse>0.1 0.1 0.1 1</diffuse>
+                </material>
+            </visual>
+            <collision name="${name}_collision">
+                <pose>0 0 0 ${pi/2} 0 0</pose>
+                <geometry>
+                    <cylinder>
+                        <radius>${wheel_r}</radius>
+                        <length>${wheel_w}</length>
+                    </cylinder>
+                </geometry>
+                <surface>
+                    <friction>
+                        <ode>
+                            <mu>${friction1}</mu>
+                            <mu2>${friction2}</mu2>
+                            <fdir1>1 0 0</fdir1>
+                        </ode>
+                    </friction>
+                </surface>
+            </collision>
+        </link>
+        <joint name="${name}_wheel_joint" type="revolute">
+            <parent>${parent}</parent>
+            <child>${name}_wheel</child>
+            <axis>
+                <xyz>0 1 0</xyz>
+                <limit>
+                    <effort>${torque_limit}</effort>
+                    <velocity>${wheel_speed_limit}</velocity>
+                </limit>
+            </axis>
+
+        </joint>
+        <plugin
+            filename="gz-sim-apply-joint-force-system"
+            name="gz::sim::systems::ApplyJointForce">
+            <joint_name>${name}_wheel_joint</joint_name>
+            <limit lower="" upper="" effort="" velocity=""/>
+        </plugin>
+        <plugin
+            filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+            <joint_name>${name}_wheel_joint</joint_name>
+        </plugin>
+    </xacro:macro>
+    <!--前轮============================================-->
+    <xacro:macro name="steering_wheel" params="name parent x side torque_limit">
+        <xacro:wheel name="${name}_steering_wheel" parent="${name}_adapter" x="${x}" side="${side}" torque_limit="${torque_limit}"/>
+
+        <xacro:property name="lower_limit" value="${-steering_inward_limit if side == 1 else -steering_outward_limit}"/>
+        <xacro:property name="upper_limit" value="${steering_outward_limit if side == 1 else steering_inward_limit}"/>
+
+        <link name="${name}_adapter">
+            <pose>${x} ${side*(L/2)} ${wheel_r} 0 0 0</pose>
+            <visual name="${name}_adapter_visual">
+                <geometry>
+                    <box>
+                        <size>0.3 0.3 0.3</size>
+                    </box>
+                </geometry>
+                <material>
+                    <ambient>0 0 0.9 1</ambient>
+                    <diffuse>0 0 0.9 1</diffuse>
+                </material>
+            </visual>
+        </link>
+        <joint name="${name}_steering_joint" type="revolute">
+            <parent>${parent}</parent>
+            <child>${name}_adapter</child>
+            <pose>0 0 0.1 0 0 0</pose>
+            <axis>
+                <xyz>0 0 1</xyz>
+                <limit>
+                    <lower>${lower_limit}</lower>
+                    <upper>${upper_limit}</upper>
+                    <effort>1000000</effort>
+                </limit>
+            </axis>
+        </joint>
+
+        <plugin
+            filename="gz-sim-joint-position-controller-system"
+            name="gz::sim::systems::JointPositionController">
+            <joint_name>${name}_steering_joint</joint_name>
+
+            <use_velocity_commands>true</use_velocity_commands>
+            <initial_position>0.0</initial_position>
+
+        </plugin>
+    </xacro:macro>
+    <!--模型============================================================-->
+    <world name="car_world">
+        <model name="car">
+            <link name="chassis">
+
+                <pose>0 0 ${clearance + body_height/2} 0 0 0</pose>
+                <inertial>
+                    <mass>${body_mass}</mass>
+                    <inertia>
+                        <ixx>${body_mass/3*(body_length**2+body_height**2)}</ixx>
+                        <iyy>${body_mass/3*(body_width**2+body_height**2)}</iyy>
+                        <izz>${body_mass/3*(body_length**2+body_width**2)}</izz>
+                    </inertia>
+                </inertial>
+                <visual name="body_visual">
+                    <geometry>
+                        <box>
+                            <size>${body_size}</size>
+                        </box>
+                    </geometry>
+                    <material>
+                        <ambient>0.9 0.9 0.9 1</ambient>
+                        <diffuse>0.9 0.9 0.9 1</diffuse>
+                    </material>
+                </visual>
+                <collision name="body_collision">
+                    <geometry>
+                        <box>
+                            <size>${body_size}</size>    
+                        </box>
+                    </geometry>
+                </collision>
+            </link>
+            <xacro:steering_wheel name="front_left" parent="chassis" x="${K1/2}" side="1" torque_limit="${front_wheel_torque_limit}"/>
+            <xacro:steering_wheel name="front_right" parent="chassis" x="${K1/2}" side="-1" torque_limit="${front_wheel_torque_limit}"/>
+            <xacro:wheel name="rear_left" parent="chassis" x="${-K1/2}" side="1" torque_limit="${rear_wheel_torque_limit}"/>
+            <xacro:wheel name="rear_right" parent="chassis" x="${-K1/2}" side="-1" torque_limit="${rear_wheel_torque_limit}"/>
+
+            
+        </model>    
+        <!--地面=======================================================================-->
+
+        <model name="ground">
+            <static>true</static>
+
+            <link name="ground">
+                <collision name="ground_collision">
+                    <geometry>
+                        <plane>
+                            <normal>0 0 1</normal>
+                            <size>100 100</size>
+                        </plane>
+                    </geometry>
+                    <surface>
+                        <friction>
+                            <ode>
+                                <mu>1.0</mu>
+                                <mu2>1.0</mu2>
+                            </ode>
+                        </friction>
+                    </surface>
+                </collision>                    
+                <visual name="ground_visual">
+                    <geometry>
+                        <plane>
+                            <normal>0 0 1</normal>
+                            <size>100 100</size>
+                        </plane>
+                    </geometry>
+                    <material>
+                        <ambient>1 1 1 1</ambient>
+                        <diffuse>1 1 1 1</diffuse>
+                    </material>
+                </visual>                
+            </link>
+        </model>
+        <!--模型止=================================================================-->
+    </world>
+    
+</sdf>

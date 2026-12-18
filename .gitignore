@@ -1,0 +1,6 @@
+.vscode/
+.venv/
+
+build/
+install/
+log/

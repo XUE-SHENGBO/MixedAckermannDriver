@@ -1,0 +1,47 @@
+#时钟======================================
+- ros_topic_name: /clock
+  gz_topic_name: /world/car_world/clock
+  ros_type_name: rosgraph_msgs/msg/Clock
+  gz_type_name: gz.msgs.Clock
+  direction: GZ_TO_ROS
+  
+# 四轮速度=====================================
+- ros_topic_name: /car/joint_state
+  gz_topic_name: /world/car_world/model/car/joint_state
+  ros_type_name: sensor_msgs/msg/JointState
+  gz_type_name: gz.msgs.Model
+  direction: GZ_TO_ROS
+
+#四轮扭矩================================
+- ros_topic_name: /car/front_left_wheel_torque
+  gz_topic_name: /model/car/joint/front_left_steering_wheel_wheel_joint/cmd_force
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /car/front_right_wheel_torque
+  gz_topic_name: /model/car/joint/front_right_steering_wheel_wheel_joint/cmd_force
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /car/rear_left_wheel_torque
+  gz_topic_name: /model/car/joint/rear_left_wheel_joint/cmd_force
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /car/rear_right_wheel_torque
+  gz_topic_name: /model/car/joint/rear_right_wheel_joint/cmd_force
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+
+#前轮转向========================================
+- ros_topic_name: /car/front_left_steering
+  gz_topic_name: /model/car/joint/front_left_steering_joint/0/cmd_pos
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
+- ros_topic_name: /car/front_right_steering
+  gz_topic_name: /model/car/joint/front_right_steering_joint/0/cmd_pos
+  ros_type_name: std_msgs/msg/Float64
+  gz_type_name: gz.msgs.Double
+  direction: ROS_TO_GZ
