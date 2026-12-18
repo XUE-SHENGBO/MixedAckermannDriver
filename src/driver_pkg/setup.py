@@ -10,6 +10,8 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/launch', ['launch/driver.launch.py']),
+        ('share/' + package_name, ['../config.env']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -24,8 +26,9 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'car_sim = driver_pkg.AchkermannSim:main',
+            'car_sim = driver_pkg.AckermannSim:main',
             'main_ctl = driver_pkg.MainController:main',
+            'keyboard_teleop = driver_pkg.keyboard_teleop:main',
         ],
     },
 )

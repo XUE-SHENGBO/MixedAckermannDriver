@@ -1,5 +1,5 @@
 from rclpy.node import Node
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException
 
 import rclpy
 
@@ -11,12 +11,15 @@ from rclpy.qos import qos_profile_default
 from dotenv import load_dotenv
 import os
 from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
 import numpy as np
 class AchermannSimulatorNode(Node):
     def __init__(self):
         super().__init__('Achermann_Simulator_Node')
 
         env_path = Path(__file__).resolve().parents[2]/"config.env"
+        if not env_path.exists():
+            env_path = Path(get_package_share_directory('driver_pkg')) / 'config.env'
         load_dotenv(env_path)
         self.K1 = float(os.getenv("K1"))
         self.L = float(os.getenv("L"))
@@ -25,8 +28,8 @@ class AchermannSimulatorNode(Node):
         self.wheel_speed = {}
         self.fl_v = None
         self.fr_v = None
-        self.rl_v = None
-        self.rr_v = None
+        self.front_sim_torque = 0.0
+        self.turning_radius = float("inf")
 
         #创建四轮扭矩发布对象
         self.flt_handle = self.create_publisher(Float64,"/car/front_left_wheel_torque",qos_profile_default)
@@ -49,15 +52,9 @@ class AchermannSimulatorNode(Node):
         self.create_timer(0.02,self.main_loop)
 
     def joint_analyzer(self,msg: JointState):
-        for name,velocity in zip(msg.name,msg.velocity):
-            self.get_logger().info(
-                f"{name}: {velocity:.3f} rad/s"
-            )
-        self.wheel_speed.update(dict(zip(msg.name,msg.velocity)))
-        self.fl_v = self.wheel_speed['front_left_steering_wheel_wheel_joint']
-        self.fr_v = self.wheel_speed['front_right_steering_wheel_wheel_joint']
-        self.rl_v = self.wheel_speed['rear_left_wheel_joint']
-        self.rr_v = self.wheel_speed['rear_right_wheel_joint']
+        self.wheel_speed.update(zip(msg.name, msg.velocity))
+        self.fl_v = self.wheel_speed.get('front_left_steering_wheel_wheel_joint')
+        self.fr_v = self.wheel_speed.get('front_right_steering_wheel_wheel_joint')
 
     def turning_radius_receiver(self,msg):
         self.turning_radius = msg.data
@@ -70,10 +67,9 @@ class AchermannSimulatorNode(Node):
 
     def differential_simulator(self):
         #发布模拟电机速度
-        self.sim_front_speed = (self.fl_v + self.fr_v)/2
-        sim_speed_msg = Float64()
-        sim_speed_msg.data = self.sim_front_speed
-        self.sim_front_speed_handle.publish(sim_speed_msg)
+        if self.fl_v is not None and self.fr_v is not None:
+            self.sim_front_speed = (self.fl_v + self.fr_v) / 2
+            self.sim_front_speed_handle.publish(Float64(data=self.sim_front_speed))
 
         #模拟差速器分配扭矩
         if self.locked == False:
@@ -81,8 +77,9 @@ class AchermannSimulatorNode(Node):
         else:
             flt = frt = self.front_sim_torque/2 #没写出来,先保留接口
         #模拟转向角度
-        left_steering_angle = np.arctan(2 * self.L / (2 * self.turning_radius + self.K1))
-        right_steering_angle = np.arctan(2 * self.L / (2 * self.turning_radius - self.K1))
+        curvature = 1.0 / self.turning_radius
+        left_steering_angle = np.arctan2(self.L * curvature, 1 - self.K1 * curvature / 2)
+        right_steering_angle = np.arctan2(self.L * curvature, 1 + self.K1 * curvature / 2)
 
         #处理发布
         flt_msg = Float64()
@@ -106,15 +103,12 @@ class AchermannSimulatorNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = AchermannSimulatorNode()
-    executor = MultiThreadedExecutor(num_threads=2)
-    executor.add_node(node)
     try:
-        executor.spin()
-    except SystemExit:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
         print('Shutting down')
     finally:
-        executor.shutdown()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 if __name__ == '__main__':
     main()

@@ -1,4 +1,5 @@
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 import rclpy
 
 from std_msgs.msg import Float64
@@ -10,6 +11,7 @@ from rclpy.qos import qos_profile_sensor_data
 
 import os 
 from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
 from dotenv import load_dotenv
 import numpy as np
 ALPHA = 0.9#PID内置一阶低通滤波器常数
@@ -48,7 +50,7 @@ class PIDController:
 
         self.dt = (timestamp - self.last_time).nanoseconds / 1e9
         self.addup += error * self.dt
-        self.addup = min(self.addup_limit, self.addup)
+        self.addup = min(self.addup_upper_limit, self.addup)
         self.addup = max(self.addup_lower_limit,self.addup)
         self.i_part = self.I * self.addup
 
@@ -72,10 +74,16 @@ class MainControllerNode(Node):
 
         #加载环境变量
         env_path = Path(__file__).resolve().parents[2]/'config.env'
+        if not env_path.exists():
+            env_path = Path(get_package_share_directory('driver_pkg')) / 'config.env'
         load_dotenv(env_path)
         self.K1 = float(os.getenv('K1'))
         self.K2 = float(os.getenv('K2'))
         self.L = float(os.getenv('L'))
+
+        self.wheel_r = float(os.getenv('WHEEL_R'))
+        self.target_speed = 0.0
+        self.target_radius = float('inf')
 
         #接受目标速度和转向命令
         self.create_subscription(Float64,'/car/turning_radius',self.radius_input,qos_profile_default)
@@ -88,8 +96,6 @@ class MainControllerNode(Node):
         #接受四轮速度
         self.create_subscription(JointState,"/car/joint_state",self.joint_analyzer,qos_profile_default)
         self.wheel_speed = {}
-        self.fl_v = None
-        self.fr_v = None
         self.rl_v = None
         self.rr_v = None
         self.sim_f_v = None
@@ -125,24 +131,24 @@ class MainControllerNode(Node):
         self.target_speed = msg.data
 
     def joint_analyzer(self,msg: JointState):
-        for name,velocity in zip(msg.name,msg.velocity):
-            self.get_logger().info(
-                f"{name}: {velocity:.3f} rad/s"
-            )
-        self.wheel_speed.update(dict(zip(msg.name,msg.velocity)))
-        self.fl_v = self.wheel_speed['front_left_steering_wheel_wheel_joint']
-        self.fr_v = self.wheel_speed['front_right_steering_wheel_wheel_joint']
-        self.rl_v = self.wheel_speed['rear_left_wheel_joint']
-        self.rr_v = self.wheel_speed['rear_right_wheel_joint']
+        self.wheel_speed.update(zip(msg.name, msg.velocity))
+        self.rl_v = self.wheel_speed.get('rear_left_wheel_joint')
+        self.rr_v = self.wheel_speed.get('rear_right_wheel_joint')
 
     def sim_front_v_receiver(self,msg):
         self.sim_f_v = msg.data
 
     def speed_target_analyzer(self):
 
-        self.front_v_target = self.L*self.target_speed/self.target_radius*(1/np.cos(np.arctan(2*self.L/(2*self.target_radius-self.K1)))+ 1/np.cos(np.arctan(2*self.L/(self.K1+2*self.target_radius))))
-        self.rear_left_v_target = self.target_speed/self.target_radius*(self.target_radius - self.K2/2)
-        self.rear_right_v_target = self.target_speed/self.target_radius*(self.target_radius + self.K2/2)
+        # 后轴中心线速度 (m/s) 转为各轮角速度 (rad/s)，无穷半径对应直行。
+        curvature = 1.0 / self.target_radius
+        omega = self.target_speed / self.wheel_r
+        self.rear_left_v_target = omega * (1 - self.K2 * curvature / 2)
+        self.rear_right_v_target = omega * (1 + self.K2 * curvature / 2)
+        lateral = self.L * curvature
+        left = np.hypot(1 - self.K1 * curvature / 2, lateral)
+        right = np.hypot(1 + self.K1 * curvature / 2, lateral)
+        self.front_v_target = omega * (left + right) / 2
 
     def main_loop(self):
         self.speed_target_analyzer()
@@ -173,6 +179,8 @@ def main(args=None):
     
     try:
         rclpy.spin(node=node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
