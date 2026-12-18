@@ -36,14 +36,14 @@
 
 <!--宏=================================================================-->
     <!--轮==================================================-->
-    <xacro:macro name="wheel" params="name parent x side torque_limit">
+    <xacro:macro name="wheel" params="name parent x track side torque_limit">
         <xacro:property name="i_axial"
                     value="${wheel_mass * wheel_r**2 / 2}"/>
         <xacro:property name="i_radial"
                         value="${wheel_mass * (3 * wheel_r**2 + wheel_w**2) / 12}"/>
         
         <link name="${name}_wheel">
-            <pose>${x} ${side * (L/2+wheel_w/2)} ${wheel_r} 0 0 0</pose>
+            <pose>${x} ${side * track/2} ${wheel_r} 0 0 0</pose>
             <inertial>
                 <mass>${wheel_mass}</mass>
                 <inertia>
@@ -113,13 +113,13 @@
     </xacro:macro>
     <!--前轮============================================-->
     <xacro:macro name="steering_wheel" params="name parent x side torque_limit">
-        <xacro:wheel name="${name}_steering_wheel" parent="${name}_adapter" x="${x}" side="${side}" torque_limit="${torque_limit}"/>
+        <xacro:wheel name="${name}_steering_wheel" parent="${name}_adapter" x="${x}" track="${K1}" side="${side}" torque_limit="${torque_limit}"/>
 
         <xacro:property name="lower_limit" value="${-steering_inward_limit if side == 1 else -steering_outward_limit}"/>
         <xacro:property name="upper_limit" value="${steering_outward_limit if side == 1 else steering_inward_limit}"/>
 
         <link name="${name}_adapter">
-            <pose>${x} ${side*(L/2)} ${wheel_r} 0 0 0</pose>
+            <pose>${x} ${side * K1/2} ${wheel_r} 0 0 0</pose>
             <visual name="${name}_adapter_visual">
                 <geometry>
                     <box>
@@ -189,10 +189,10 @@
                     </geometry>
                 </collision>
             </link>
-            <xacro:steering_wheel name="front_left" parent="chassis" x="${K1/2}" side="1" torque_limit="${front_wheel_torque_limit}"/>
-            <xacro:steering_wheel name="front_right" parent="chassis" x="${K1/2}" side="-1" torque_limit="${front_wheel_torque_limit}"/>
-            <xacro:wheel name="rear_left" parent="chassis" x="${-K1/2}" side="1" torque_limit="${rear_wheel_torque_limit}"/>
-            <xacro:wheel name="rear_right" parent="chassis" x="${-K1/2}" side="-1" torque_limit="${rear_wheel_torque_limit}"/>
+            <xacro:steering_wheel name="front_left" parent="chassis" x="${L/2}" side="1" torque_limit="${front_wheel_torque_limit}"/>
+            <xacro:steering_wheel name="front_right" parent="chassis" x="${L/2}" side="-1" torque_limit="${front_wheel_torque_limit}"/>
+            <xacro:wheel name="rear_left" parent="chassis" x="${-L/2}" track="${K2}" side="1" torque_limit="${rear_wheel_torque_limit}"/>
+            <xacro:wheel name="rear_right" parent="chassis" x="${-L/2}" track="${K2}" side="-1" torque_limit="${rear_wheel_torque_limit}"/>
 
             
         </model>    

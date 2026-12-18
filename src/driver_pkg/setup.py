@@ -24,6 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'car_sim = driver_pkg.AchkermannSim:main',
+            'main_ctl = driver_pkg.MainController:main',
         ],
     },
 )

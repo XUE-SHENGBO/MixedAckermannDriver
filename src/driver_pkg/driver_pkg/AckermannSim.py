@@ -6,6 +6,7 @@ import rclpy
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64
 from std_msgs.msg import Bool
+from rclpy.qos import qos_profile_default
 
 from dotenv import load_dotenv
 import os
@@ -15,12 +16,12 @@ class AchermannSimulatorNode(Node):
     def __init__(self):
         super().__init__('Achermann_Simulator_Node')
 
-        env_path = Path(__file__).resolve().parents[2]/".env"
+        env_path = Path(__file__).resolve().parents[2]/"config.env"
         load_dotenv(env_path)
-        K1 = os.getenv("K1")
-        L = os.getenv("L")
+        self.K1 = float(os.getenv("K1"))
+        self.L = float(os.getenv("L"))
         #接受车辆四轮速度
-        self.create_subscription(JointState,"/car/joint_state",self.joint_analyzer,10)
+        self.create_subscription(JointState,"/car/joint_state",self.joint_analyzer,qos_profile_default)
         self.wheel_speed = {}
         self.fl_v = None
         self.fr_v = None
@@ -28,24 +29,24 @@ class AchermannSimulatorNode(Node):
         self.rr_v = None
 
         #创建四轮扭矩发布对象
-        self.flt_handle = self.create_publisher(Float64,"/car/front_left_wheel_torque")
-        self.frt_handle = self.create_publisher(Float64,"/car/front_right_wheel_torque")
-        self.rlt_handle = self.create_publisher(Float64,"/car/rear_left_wheel_torque")
-        self.rrt_handle = self.create_publisher(Float64,"/car/rear_right_wheel_torque")
+        self.flt_handle = self.create_publisher(Float64,"/car/front_left_wheel_torque",qos_profile_default)
+        self.frt_handle = self.create_publisher(Float64,"/car/front_right_wheel_torque",qos_profile_default)
+        self.rlt_handle = self.create_publisher(Float64,"/car/rear_left_wheel_torque",qos_profile_default)
+        self.rrt_handle = self.create_publisher(Float64,"/car/rear_right_wheel_torque",qos_profile_default)
 
         #创建转向指令对象
-        self.left_steering_handle = self.create_publisher(Float64,"/car/front_left_steering")
-        self.right_steering_handle = self.create_publisher(Float64,"/car/front_right_steering")
+        self.left_steering_handle = self.create_publisher(Float64,"/car/front_left_steering",qos_profile_default)
+        self.right_steering_handle = self.create_publisher(Float64,"/car/front_right_steering",qos_profile_default)
 
         #接受上层模拟电机和转向半径
-        self.create_subscription(Float64,"/car/turning_radius",self.turning_radius_receiver,10)
-        self.create_subscription(Float64,"/car/sim_front_torque",self.front_torque_receiver,10)
-        self.create_subscription(Bool,"/car/sim_locked",self.lock_receiver,10)
+        self.create_subscription(Float64,"/car/turning_radius",self.turning_radius_receiver,qos_profile_default)
+        self.create_subscription(Float64,"/car/sim_front_torque",self.front_torque_receiver,qos_profile_default)
+        self.create_subscription(Bool,"/car/sim_differential_locked",self.lock_receiver,qos_profile_default)
         self.locked = False
         #发布模拟电机速度
-        self.sim_front_speed_handle = self.create_publisher(Float64,'/car/sim_front_velocity')
+        self.sim_front_speed_handle = self.create_publisher(Float64,'/car/sim_front_velocity',qos_profile_default)
         #发布循环
-        self.create_timer(0.1,self.main_loop)
+        self.create_timer(0.02,self.main_loop)
 
     def joint_analyzer(self,msg: JointState):
         for name,velocity in zip(msg.name,msg.velocity):
@@ -98,7 +99,6 @@ class AchermannSimulatorNode(Node):
         rsa_msg.data = right_steering_angle
         self.right_steering_handle.publish(rsa_msg)
 
-        
     def main_loop(self):
         self.differential_simulator()
 
@@ -109,7 +109,7 @@ def main(args=None):
     executor = MultiThreadedExecutor(num_threads=2)
     executor.add_node(node)
     try:
-        executor.spin(Node)
+        executor.spin()
     except SystemExit:
         print('Shutting down')
     finally:
