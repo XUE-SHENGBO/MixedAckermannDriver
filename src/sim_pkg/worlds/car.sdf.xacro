@@ -18,8 +18,8 @@
     <xacro:property name="steering_outward_limit" value="${pi/6}"/><!--单个轮子向外限位-->
     <xacro:property name="steering_inward_limit" value="${pi/6}"/><!--单个轮子向内限位-->
 
-    <xacro:property name="front_wheel_torque_limit" value="2000.0"/><!--前轮扭矩限制-->
-    <xacro:property name="rear_wheel_torque_limit" value="2000.0"/><!--后轮扭矩限制-->
+    <xacro:property name="front_wheel_torque_limit" value="10000.0"/><!--前轮扭矩限制-->
+    <xacro:property name="rear_wheel_torque_limit" value="10000.0"/><!--后轮扭矩限制-->
     <xacro:property name="wheel_speed_limit" value="80"/><!--轮子角速度限制-->
 
     <xacro:property name="wheel_mass" value="3"/>

@@ -1,7 +1,9 @@
 import os
+from uuid import uuid4
 
 from launch import LaunchDescription
-from launch.actions import ExecuteProcess
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, SetEnvironmentVariable, Shutdown
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from ament_index_python.packages import (
     get_package_share_directory
@@ -10,6 +12,14 @@ from ament_index_python.packages import (
 
 def generate_launch_description():
     ld = LaunchDescription()
+
+    # 同名世界可能仍在后台运行。GUI、服务端和桥接必须使用同一独立分区。
+    partition = LaunchConfiguration('gz_partition')
+    ld.add_action(DeclareLaunchArgument(
+        'gz_partition', default_value=f'car_{uuid4().hex}',
+        description='Gazebo Transport partition shared by this simulator and bridge',
+    ))
+    ld.add_action(SetEnvironmentVariable('GZ_PARTITION', partition))
 
     pkg_path = get_package_share_directory('sim_pkg')
 
@@ -23,6 +33,7 @@ def generate_launch_description():
 
     gazebo = ExecuteProcess(
         cmd=['gz', 'sim', '-r', world_path],
+        on_exit=Shutdown(reason='Gazebo exited'),
         output='screen'
     )
 

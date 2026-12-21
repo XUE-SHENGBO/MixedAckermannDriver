@@ -89,7 +89,7 @@
         <axis>
           <xyz>0 1 0</xyz>
           <limit>
-            <effort>2000.0</effort>
+            <effort>10000.0</effort>
             <velocity>80</velocity>
           </limit>
         </axis>
@@ -184,7 +184,7 @@
         <axis>
           <xyz>0 1 0</xyz>
           <limit>
-            <effort>2000.0</effort>
+            <effort>10000.0</effort>
             <velocity>80</velocity>
           </limit>
         </axis>
@@ -279,7 +279,7 @@
         <axis>
           <xyz>0 1 0</xyz>
           <limit>
-            <effort>2000.0</effort>
+            <effort>10000.0</effort>
             <velocity>80</velocity>
           </limit>
         </axis>
@@ -342,7 +342,7 @@
         <axis>
           <xyz>0 1 0</xyz>
           <limit>
-            <effort>2000.0</effort>
+            <effort>10000.0</effort>
             <velocity>80</velocity>
           </limit>
         </axis>

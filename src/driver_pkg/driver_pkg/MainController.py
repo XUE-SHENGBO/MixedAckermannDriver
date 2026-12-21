@@ -7,7 +7,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import Bool
 from std_msgs.msg import String
 from rclpy.qos import qos_profile_default
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 import os 
 from pathlib import Path
@@ -15,25 +15,24 @@ from ament_index_python.packages import get_package_share_directory
 from dotenv import load_dotenv
 import numpy as np
 ALPHA = 0.9#PID内置一阶低通滤波器常数
+
+MODE_FOUR = 0b111
+MODE_FRONT = 0b100
+MODE_REAR = 0b011
+MODE_MASKS = {'four': MODE_FOUR, 'front': MODE_FRONT, 'rear': MODE_REAR}
+REAR_LEFT = 0b010
+REAR_RIGHT = 0b001
+
+
 class PIDController:
     def __init__(self,P,I,D,target):
         self.P = P
         self.I = I
         self.D = D
-        self.p_part = 0
-        self.i_part = 0
-        self.d_part = 0
-
         self.target = target
-        self.addup = 0
         self.addup_upper_limit = 1000
         self.addup_lower_limit = -1000
-
-
-        self.last_measure = None
-        self.derivative = None
-        self.last_time = None
-        self.dt = None
+        self.reset()
 
     def calc(self, measure, timestamp):
         if measure is None:
@@ -67,6 +66,14 @@ class PIDController:
         self.control = self.p_part + self.i_part + self.d_part
         return self.control
 
+    def reset(self):
+        self.p_part = self.i_part = self.d_part = 0.0
+        self.control = 0.0
+        self.addup = 0.0
+        self.last_measure = None
+        self.derivative = None
+        self.last_time = None
+        self.dt = None
 
 class MainControllerNode(Node):
     def __init__(self):
@@ -91,7 +98,13 @@ class MainControllerNode(Node):
 
         #接受状态切换
         self.create_subscription(String,'/car/mode',self.mode_receiver,qos_profile_default)
-        self.mode = "four" #four四驱 front前驱 rear后驱
+        self.mode = 'four'
+        self.active_mask = MODE_FOUR
+        # 保留最近一次生效的模式，供后启动的键盘窗口读取。
+        self.mode_status = self.create_publisher(
+            String, '/car/current_mode',
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.mode_status.publish(String(data=self.mode))
 
         #接受四轮速度
         self.create_subscription(JointState,"/car/joint_state",self.joint_analyzer,qos_profile_default)
@@ -118,11 +131,14 @@ class MainControllerNode(Node):
         self.front_v_target = 0
         self.rear_left_v_target = 0
         self.rear_right_v_target = 0
-        self.front_sim_motor_controller = PIDController(10,1,2,target=self.front_v_target)
-        self.rear_left_motor_controller = PIDController(10,1,2,target=self.rear_left_v_target)
-        self.rear_right_motor_controller = PIDController(10,1,2,target=self.rear_right_v_target)
+        self.front_sim_motor_controller = PIDController(100,1,2,target=self.front_v_target)
+        self.rear_left_motor_controller = PIDController(100,1,2,target=self.rear_left_v_target)
+        self.rear_right_motor_controller = PIDController(100,1,2,target=self.rear_right_v_target)
 
     def mode_receiver(self,msg):
+        if msg.data not in MODE_MASKS:
+            self.get_logger().warning(f'忽略未知驱动模式 {msg.data!r}')
+            return
         self.mode = msg.data
 
     def radius_input(self,msg):
@@ -130,7 +146,7 @@ class MainControllerNode(Node):
     def speed_input(self,msg):
         self.target_speed = msg.data
 
-    def joint_analyzer(self,msg: JointState):
+    def joint_analyzer(self,msg: JointState):#获取后轮角速度
         self.wheel_speed.update(zip(msg.name, msg.velocity))
         self.rl_v = self.wheel_speed.get('rear_left_wheel_joint')
         self.rr_v = self.wheel_speed.get('rear_right_wheel_joint')
@@ -138,9 +154,9 @@ class MainControllerNode(Node):
     def sim_front_v_receiver(self,msg):
         self.sim_f_v = msg.data
 
-    def speed_target_analyzer(self):
+    def speed_target_analyzer(self):#用目标速度计算三个轮子各自的角速度
 
-        # 后轴中心线速度 (m/s) 转为各轮角速度 (rad/s)，无穷半径对应直行。
+        # 后轴中心线速度 (m/s) 转为各轮角速度 (rad/s)，无穷半径对应直行
         curvature = 1.0 / self.target_radius
         omega = self.target_speed / self.wheel_r
         self.rear_left_v_target = omega * (1 - self.K2 * curvature / 2)
@@ -152,27 +168,33 @@ class MainControllerNode(Node):
 
     def main_loop(self):
         self.speed_target_analyzer()
-        
-        self.front_sim_motor_controller.target = self.front_v_target
-        self.rear_left_motor_controller.target = self.rear_left_v_target
-        self.rear_right_motor_controller.target = self.rear_right_v_target
 
+        # 在同一个控制周期应用最新请求，只重置从启用变为停用的 PID。
+        mask = MODE_MASKS[self.mode]
+        disabled = self.active_mask & ~mask
         now = self.get_clock().now()
-        sim_ft = self.front_sim_motor_controller.calc(self.sim_f_v,timestamp=now)
-        rlt = self.rear_left_motor_controller.calc(self.rl_v,timestamp=now)
-        rrt = self.rear_right_motor_controller.calc(self.rr_v,timestamp=now)
+        motors = (
+            (MODE_FRONT, self.front_sim_motor_controller, self.front_v_target,
+             self.sim_f_v, self.front_torque_handle),
+            (REAR_LEFT, self.rear_left_motor_controller, self.rear_left_v_target,
+             self.rl_v, self.rear_left_torque_handle),
+            (REAR_RIGHT, self.rear_right_motor_controller, self.rear_right_v_target,
+             self.rr_v, self.rear_right_torque_handle),
+        )
+        for bit, controller, target, measure, publisher in motors:
+            if disabled & bit:
+                controller.reset()
+            torque = 0.0
+            if mask & bit:
+                controller.target = target
+                torque = float(controller.calc(measure, now))
+            publisher.publish(Float64(data=torque))
 
-        sim_ft_msg = Float64()
-        sim_ft_msg.data = sim_ft
-        self.front_torque_handle.publish(sim_ft_msg)
-        rlt_msg = Float64()
-        rlt_msg.data = rlt
-        self.rear_left_torque_handle.publish(rlt_msg)
-        rrt_msg = Float64()
-        rrt_msg.data = rrt
-        self.rear_right_torque_handle.publish(rrt_msg)
+        if mask != self.active_mask:
+            self.active_mask = mask
+            self.mode_status.publish(String(data=self.mode))
 
-    
+
 def main(args=None):
     rclpy.init(args=args)
     node = MainControllerNode()

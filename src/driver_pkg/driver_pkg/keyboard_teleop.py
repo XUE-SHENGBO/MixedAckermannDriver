@@ -5,7 +5,11 @@ import tkinter as tk
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float64
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Float64, String
+
+MODE_KEYS = {'1': 'four', '2': 'front', '3': 'rear'}
+MODE_LABELS = {'four': '4WD', 'front': 'FWD', 'rear': 'RWD'}
 
 
 class KeyboardTeleop(Node):
@@ -18,12 +22,19 @@ class KeyboardTeleop(Node):
             raise ValueError("Expected finite speed >= 0 and r > 0")
         self.speed_pub = self.create_publisher(Float64, '/car/target_speed', 1)
         self.radius_pub = self.create_publisher(Float64, '/car/turning_radius', 1)
+        self.mode_pub = self.create_publisher(String, '/car/mode', 10)
+        self.current_mode = None
+        self.create_subscription(
+            String, '/car/current_mode', self.mode_receiver,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
         self.held = set()
         self.releases = {}
         self.window = window
         window.title('Ackermann | WASD')
         tk.Label(window, text='W / S   Forward / Reverse      A / D   Left / Right\n'
                  'I / K   Speed ±0.1 m/s      O / L   Radius ±0.5 m\n'
+                 '1   4WD      2   FWD      3   RWD\n'
                  'Space   Stop      Q   Quit', padx=24, pady=12).pack()
         self.status = tk.Label(window, font=('Monospace', 12), pady=12)
         self.status.pack()
@@ -32,6 +43,9 @@ class KeyboardTeleop(Node):
         window.bind('<FocusOut>', lambda _: self.stop())
         window.protocol('WM_DELETE_WINDOW', window.quit)
         self.tick()
+
+    def mode_receiver(self, msg):
+        self.current_mode = msg.data
 
     def press(self, event):
         key = event.keysym.lower()
@@ -48,6 +62,9 @@ class KeyboardTeleop(Node):
                 self.speed = max(0.0, round(self.speed + (0.1 if key == 'i' else -0.1), 6))
             elif key in ('o', 'l'):
                 self.radius = max(0.5, self.radius + (0.5 if key == 'o' else -0.5))
+            elif key in MODE_KEYS and key not in self.held:
+                self.held.add(key)
+                self.mode_pub.publish(String(data=MODE_KEYS[key]))
             self.publish_command()
         if key == 'space':
             self.held.add(key)
@@ -73,8 +90,10 @@ class KeyboardTeleop(Node):
         radius = self.radius * turn if turn else float('inf')
         self.radius_pub.publish(Float64(data=radius))
         self.speed_pub.publish(Float64(data=v))
-        self.status.config(text=f'Speed {self.speed:g} m/s    R {self.radius:g} m\n'
-                           f'v = {v:g}    r = {radius:g}')
+        mode = MODE_LABELS.get(self.current_mode, 'Waiting...')
+        self.status.config(text=f'Drive mode: {mode}\n'
+                                f'Speed {self.speed:g} m/s    R {self.radius:g} m\n'
+                                f'v = {v:g}    r = {radius:g}')
 
     def tick(self):
         if not rclpy.ok():
