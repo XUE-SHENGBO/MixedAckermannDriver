@@ -10,18 +10,13 @@ from rclpy.qos import qos_profile_default
 from rclpy.qos import DurabilityPolicy, QoSProfile
 
 import os 
-from pathlib import Path
-from ament_index_python.packages import get_package_share_directory
-from dotenv import load_dotenv
 import numpy as np
+
+from driver_pkg.steering import SteeringGeometry
+
 ALPHA = 0.9#PID内置一阶低通滤波器常数
 
-MODE_FOUR = 0b111
-MODE_FRONT = 0b100
-MODE_REAR = 0b011
-MODE_MASKS = {'four': MODE_FOUR, 'front': MODE_FRONT, 'rear': MODE_REAR}
-REAR_LEFT = 0b010
-REAR_RIGHT = 0b001
+FRONT_SHARE = {'front': 1.0, 'four': 0.5, 'rear': 0.0}
 
 
 class PIDController:
@@ -30,8 +25,8 @@ class PIDController:
         self.I = I
         self.D = D
         self.target = target
-        self.addup_upper_limit = 1000
-        self.addup_lower_limit = -1000
+        self.addup_abs_limit = 1000
+        self.output_abs_limit = 2000.0
         self.reset()
 
     def calc(self, measure, timestamp):
@@ -49,8 +44,7 @@ class PIDController:
 
         self.dt = (timestamp - self.last_time).nanoseconds / 1e9
         self.addup += error * self.dt
-        self.addup = min(self.addup_upper_limit, self.addup)
-        self.addup = max(self.addup_lower_limit,self.addup)
+        self.addup = np.clip(self.addup,-self.addup_abs_limit,self.addup_abs_limit)
         self.i_part = self.I * self.addup
 
         # 对测量值微分，避免目标突变引起微分冲击。
@@ -64,6 +58,7 @@ class PIDController:
         self.last_time = timestamp
         self.last_measure = measure
         self.control = self.p_part + self.i_part + self.d_part
+        self.control = np.clip(self.control,-self.output_abs_limit,self.output_abs_limit)
         return self.control
 
     def reset(self):
@@ -79,27 +74,28 @@ class MainControllerNode(Node):
     def __init__(self):
         super().__init__('Main_Controller_Node')
 
-        #加载环境变量
-        env_path = Path(__file__).resolve().parents[2]/'config.env'
-        if not env_path.exists():
-            env_path = Path(get_package_share_directory('driver_pkg')) / 'config.env'
-        load_dotenv(env_path)
-        self.K1 = float(os.getenv('K1'))
-        self.K2 = float(os.getenv('K2'))
-        self.L = float(os.getenv('L'))
+        self.geometry = SteeringGeometry.from_config()
+        self.K1 = self.geometry.pivot_track
+        self.L = self.geometry.wheelbase
+        self.I = float(os.getenv('I'))
+        self.M = float(os.getenv('TOT_M'))
+        self.COM = float(os.getenv("COM"))
+        self.BODY_MASS = float(os.getenv("BODY_MASS"))
+        self.WHEEL_MASS = float(os.getenv('WHEEL_MASS'))
+
+
 
         self.wheel_r = float(os.getenv('WHEEL_R'))
-        self.target_speed = 0.0
+        self.target_acc = 0.0
         self.target_radius = float('inf')
 
-        #接受目标速度和转向命令
+        #接受目标加速度和转向命令
         self.create_subscription(Float64,'/car/turning_radius',self.radius_input,qos_profile_default)
-        self.create_subscription(Float64,'/car/target_speed',self.speed_input,qos_profile_default)
+        self.create_subscription(Float64,'/car/target_acc',self.acc_input,qos_profile_default)
 
         #接受状态切换
         self.create_subscription(String,'/car/mode',self.mode_receiver,qos_profile_default)
         self.mode = 'four'
-        self.active_mask = MODE_FOUR
         # 保留最近一次生效的模式，供后启动的键盘窗口读取。
         self.mode_status = self.create_publisher(
             String, '/car/current_mode',
@@ -127,24 +123,21 @@ class MainControllerNode(Node):
         #创建主循环
         self.create_timer(0.05,self.main_loop)
 
-        #创建控制器
-        self.front_v_target = 0
-        self.rear_left_v_target = 0
-        self.rear_right_v_target = 0
-        self.front_sim_motor_controller = PIDController(100,1,2,target=self.front_v_target)
-        self.rear_left_motor_controller = PIDController(100,1,2,target=self.rear_left_v_target)
-        self.rear_right_motor_controller = PIDController(100,1,2,target=self.rear_right_v_target)
-
     def mode_receiver(self,msg):
-        if msg.data not in MODE_MASKS:
+        if msg.data not in FRONT_SHARE:
             self.get_logger().warning(f'忽略未知驱动模式 {msg.data!r}')
             return
-        self.mode = msg.data
+        if self.mode != msg.data:
+            self.mode = msg.data
+            self.mode_status.publish(String(data=self.mode))
 
     def radius_input(self,msg):
-        self.target_radius = msg.data
-    def speed_input(self,msg):
-        self.target_speed = msg.data
+        radius = self.geometry.clamp_radius(msg.data)
+        if radius is not None:
+            self.target_radius = radius
+
+    def acc_input(self,msg):
+        self.target_acc = msg.data
 
     def joint_analyzer(self,msg: JointState):#获取后轮角速度
         self.wheel_speed.update(zip(msg.name, msg.velocity))
@@ -154,45 +147,32 @@ class MainControllerNode(Node):
     def sim_front_v_receiver(self,msg):
         self.sim_f_v = msg.data
 
-    def speed_target_analyzer(self):#用目标速度计算三个轮子各自的角速度
-
-        # 后轴中心线速度 (m/s) 转为各轮角速度 (rad/s)，无穷半径对应直行
-        curvature = 1.0 / self.target_radius
-        omega = self.target_speed / self.wheel_r
-        self.rear_left_v_target = omega * (1 - self.K2 * curvature / 2)
-        self.rear_right_v_target = omega * (1 + self.K2 * curvature / 2)
+    def torque_analyzer(self):
+        """返回前桥、左后轮和右后轮的加速度前馈扭矩 (N·m)。"""
+        front_share = FRONT_SHARE[self.mode]
+        # 将所有力臂除以转弯半径的绝对值。直行时曲率为零，各比值均为 1。
+        curvature = abs(1.0 / self.target_radius)
+        half_track = self.K1 * curvature / 2
         lateral = self.L * curvature
-        left = np.hypot(1 - self.K1 * curvature / 2, lateral)
-        right = np.hypot(1 + self.K1 * curvature / 2, lateral)
-        self.front_v_target = omega * (left + right) / 2
+        # 前轮等扭矩，内外轮相对转向轴的偏移 ±K3 在平均力臂中抵消。
+        front_ratio = (np.hypot(1 - half_track, lateral)
+                       + np.hypot(1 + half_track, lateral)) / 2
+        # 后轮等分驱动力，两个力臂中的 ±K2/2 相互抵消。
+        rear_ratio = 1.0
+        com_ratio = np.hypot(1.0, (self.COM + self.L / 2) * curvature)
+        lever = front_share * front_ratio + (1 - front_share) * rear_ratio
+        force = (self.M * com_ratio + self.I * curvature**2 / com_ratio) * self.target_acc / lever
+        torque = force * self.wheel_r
+        rear = (1 - front_share) * torque / 2
+        return front_share * torque, rear, rear
 
     def main_loop(self):
-        self.speed_target_analyzer()
-
-        # 在同一个控制周期应用最新请求，只重置从启用变为停用的 PID。
-        mask = MODE_MASKS[self.mode]
-        disabled = self.active_mask & ~mask
-        now = self.get_clock().now()
-        motors = (
-            (MODE_FRONT, self.front_sim_motor_controller, self.front_v_target,
-             self.sim_f_v, self.front_torque_handle),
-            (REAR_LEFT, self.rear_left_motor_controller, self.rear_left_v_target,
-             self.rl_v, self.rear_left_torque_handle),
-            (REAR_RIGHT, self.rear_right_motor_controller, self.rear_right_v_target,
-             self.rr_v, self.rear_right_torque_handle),
-        )
-        for bit, controller, target, measure, publisher in motors:
-            if disabled & bit:
-                controller.reset()
-            torque = 0.0
-            if mask & bit:
-                controller.target = target
-                torque = float(controller.calc(measure, now))
-            publisher.publish(Float64(data=torque))
-
-        if mask != self.active_mask:
-            self.active_mask = mask
-            self.mode_status.publish(String(data=self.mode))
+        # 加速度模式直接输出前馈扭矩，松键时不使用零速 PID 制动。
+        front, left, right = self.torque_analyzer()
+        
+        self.front_torque_handle.publish(Float64(data=float(front)))
+        self.rear_left_torque_handle.publish(Float64(data=float(left)))
+        self.rear_right_torque_handle.publish(Float64(data=float(right)))
 
 
 def main(args=None):

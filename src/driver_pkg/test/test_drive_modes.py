@@ -6,10 +6,9 @@ from unittest.mock import Mock
 
 import pytest
 from rclpy.serialization import serialize_message
-from rclpy.time import Time
 from std_msgs.msg import String
 
-from driver_pkg.MainController import MainControllerNode, MODE_FOUR, PIDController
+from driver_pkg.MainController import MainControllerNode
 from driver_pkg.keyboard_teleop import KeyboardTeleop
 
 
@@ -19,44 +18,58 @@ ACTIVE = {'four': (True, True, True), 'front': (True, False, False),
 
 @pytest.mark.parametrize('before,after', permutations(ACTIVE, 2))
 def test_switch_and_resume(before, after):
-    motors = [PIDController(100, 1, 2, 0) for _ in range(3)]
-    outputs = [Mock() for _ in motors]
+    outputs = [Mock() for _ in range(3)]
     node = SimpleNamespace(
-        active_mask=MODE_FOUR, mode_status=Mock(), get_clock=Mock(), get_logger=Mock(),
-        speed_target_analyzer=Mock(), sim_f_v=1., rl_v=1., rr_v=1.,
-        front_v_target=2., rear_left_v_target=2., rear_right_v_target=2.,
-        front_sim_motor_controller=motors[0], rear_left_motor_controller=motors[1],
-        rear_right_motor_controller=motors[2], front_torque_handle=outputs[0],
-        rear_left_torque_handle=outputs[1], rear_right_torque_handle=outputs[2])
+        mode='four', mode_status=Mock(), get_logger=Mock(),
+        target_acc=1., target_radius=float('inf'), wheel_r=0.75,
+        K1=2., K3=0.4, L=3., COM=0., M=514., I=3409.18,
+        front_torque_handle=outputs[0], rear_left_torque_handle=outputs[1],
+        rear_right_torque_handle=outputs[2])
+    node.torque_analyzer = lambda: MainControllerNode.torque_analyzer(node)
 
-    def step(mode, ms):
+    def step(mode):
         MainControllerNode.mode_receiver(node, String(data=mode))
-        node.get_clock.return_value.now.return_value = Time(nanoseconds=ms * 1000000)
         MainControllerNode.main_loop(node)
         for enabled, output in zip(ACTIVE[node.mode], outputs):
             msg = output.publish.call_args.args[0]
             assert type(msg.data) is float
             serialize_message(msg)
             assert (msg.data > 0) if enabled else (msg.data == 0.0)
+        assert sum(node.torque_analyzer()) == pytest.approx(node.M * node.wheel_r)
 
-    step(before, 0)
-    step(before, 50)
-    step(after, 100)
-    for motor, old, new in zip(motors, ACTIVE[before], ACTIVE[after]):
-        if old and not new:
-            assert motor.last_time is motor.last_measure is motor.derivative is motor.dt is None
-            assert motor.addup == motor.p_part == motor.i_part == motor.d_part == motor.control == 0
-        if old and new:
-            assert motor.addup == pytest.approx(0.1)
-    step('invalid', 150)
+    step(before)
+    step(after)
+    step('invalid')
     assert node.mode == after
-    step(after, 10050)
-    step(before, 10100)
-    for motor, old, new in zip(motors, ACTIVE[before], ACTIVE[after]):
-        if old and not new:
-            assert motor.dt is None
-            assert motor.control == motor.p_part == 100.0
+    step(before)
     assert node.mode_status.publish.call_args.args[0].data == before
+
+
+@pytest.mark.parametrize('radius', [float('inf'), 8., 1., 0.5])
+def test_acceleration_direction(radius):
+    node = SimpleNamespace(mode='four', target_radius=radius, target_acc=1.,
+                           K1=2., K3=0.4, L=3., COM=0., M=514., I=3409.18, wheel_r=0.75)
+    forward = MainControllerNode.torque_analyzer(node)
+    assert all(0 < t < float('inf') for t in forward)
+    node.target_radius = -radius
+    assert MainControllerNode.torque_analyzer(node) == pytest.approx(forward)
+    node.target_acc = -1.
+    assert MainControllerNode.torque_analyzer(node) == pytest.approx(tuple(-t for t in forward))
+    node.target_acc = 0.
+    assert MainControllerNode.torque_analyzer(node) == (0., 0., 0.)
+
+
+def test_keyboard_acceleration():
+    keyboard = SimpleNamespace(held=set(), releases={}, acc=1.5, radius=8.,
+                               acc_pub=Mock(), radius_pub=Mock(), current_mode=None, status=Mock())
+    keyboard.publish_command = lambda: KeyboardTeleop.publish_command(keyboard)
+    for key, expected in [('w', 1.5), ('i', 1.6), ('k', 1.5), ('s', 0.)]:
+        KeyboardTeleop.press(keyboard, SimpleNamespace(keysym=key))
+        assert keyboard.acc_pub.publish.call_args.args[0].data == expected
+    for key, expected in [('w', -1.5), ('s', 0.)]:
+        keyboard.releases[key] = 1
+        KeyboardTeleop.finish_release(keyboard, key)
+        assert keyboard.acc_pub.publish.call_args.args[0].data == expected
 
 
 def test_mode_key_repeat_and_overlap():

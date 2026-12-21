@@ -8,6 +8,8 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Float64, String
 
+from driver_pkg.steering import SteeringGeometry
+
 MODE_KEYS = {'1': 'four', '2': 'front', '3': 'rear'}
 MODE_LABELS = {'four': '4WD', 'front': 'FWD', 'rear': 'RWD'}
 
@@ -15,12 +17,14 @@ MODE_LABELS = {'four': '4WD', 'front': 'FWD', 'rear': 'RWD'}
 class KeyboardTeleop(Node):
     def __init__(self, window):
         super().__init__('keyboard_teleop')
-        self.speed = self.declare_parameter('speed', 1.0).value
+        self.acc = self.declare_parameter('acc', 1.0).value
         self.radius = self.declare_parameter('r', 8.0).value
-        if not (math.isfinite(self.speed) and self.speed >= 0 and
+        if not (math.isfinite(self.acc) and self.acc >= 0 and
                 math.isfinite(self.radius) and self.radius > 0):
-            raise ValueError("Expected finite speed >= 0 and r > 0")
-        self.speed_pub = self.create_publisher(Float64, '/car/target_speed', 1)
+            raise ValueError("Expected finite acc >= 0 and r > 0")
+        self.min_radius = SteeringGeometry.from_config().min_radius
+        self.radius = max(self.radius, self.min_radius)
+        self.acc_pub = self.create_publisher(Float64, '/car/target_acc', 1)
         self.radius_pub = self.create_publisher(Float64, '/car/turning_radius', 1)
         self.mode_pub = self.create_publisher(String, '/car/mode', 10)
         self.current_mode = None
@@ -33,9 +37,9 @@ class KeyboardTeleop(Node):
         self.window = window
         window.title('Ackermann | WASD')
         tk.Label(window, text='W / S   Forward / Reverse      A / D   Left / Right\n'
-                 'I / K   Speed ±0.1 m/s      O / L   Radius ±0.5 m\n'
+                 'I / K   Acceleration ±0.1 m/s²      O / L   Radius ±0.5 m\n'
                  '1   4WD      2   FWD      3   RWD\n'
-                 'Space   Stop      Q   Quit', padx=24, pady=12).pack()
+                 'Space   Clear input      Q   Quit', padx=24, pady=12).pack()
         self.status = tk.Label(window, font=('Monospace', 12), pady=12)
         self.status.pack()
         window.bind('<KeyPress>', self.press)
@@ -59,9 +63,9 @@ class KeyboardTeleop(Node):
             if key in ('w', 'a', 's', 'd'):
                 self.held.add(key)
             elif key in ('i', 'k'):
-                self.speed = max(0.0, round(self.speed + (0.1 if key == 'i' else -0.1), 6))
+                self.acc = max(0.0, round(self.acc + (0.1 if key == 'i' else -0.1), 6))
             elif key in ('o', 'l'):
-                self.radius = max(0.5, self.radius + (0.5 if key == 'o' else -0.5))
+                self.radius = max(self.min_radius, self.radius + (0.5 if key == 'o' else -0.5))
             elif key in MODE_KEYS and key not in self.held:
                 self.held.add(key)
                 self.mode_pub.publish(String(data=MODE_KEYS[key]))
@@ -85,15 +89,15 @@ class KeyboardTeleop(Node):
         self.publish_command()
 
     def publish_command(self):
-        v = self.speed * (('w' in self.held) - ('s' in self.held))
+        acc = self.acc * (('w' in self.held) - ('s' in self.held))
         turn = ('a' in self.held) - ('d' in self.held)
         radius = self.radius * turn if turn else float('inf')
         self.radius_pub.publish(Float64(data=radius))
-        self.speed_pub.publish(Float64(data=v))
+        self.acc_pub.publish(Float64(data=acc))
         mode = MODE_LABELS.get(self.current_mode, 'Waiting...')
         self.status.config(text=f'Drive mode: {mode}\n'
-                                f'Speed {self.speed:g} m/s    R {self.radius:g} m\n'
-                                f'v = {v:g}    r = {radius:g}')
+                                f'Acceleration {self.acc:g} m/s²    R {self.radius:g} m\n'
+                                f'a = {acc:g} m/s²    r = {radius:g}')
 
     def tick(self):
         if not rclpy.ok():

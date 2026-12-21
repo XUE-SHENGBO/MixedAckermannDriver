@@ -8,26 +8,24 @@ from std_msgs.msg import Float64
 from std_msgs.msg import Bool
 from rclpy.qos import qos_profile_default
 
-from dotenv import load_dotenv
-import os
-from pathlib import Path
-from ament_index_python.packages import get_package_share_directory
 import numpy as np
+
+from driver_pkg.steering import SteeringGeometry
+
 class AchermannSimulatorNode(Node):
     def __init__(self):
         super().__init__('Achermann_Simulator_Node')
 
-        env_path = Path(__file__).resolve().parents[2]/"config.env"
-        if not env_path.exists():
-            env_path = Path(get_package_share_directory('driver_pkg')) / 'config.env'
-        load_dotenv(env_path)
-        self.K1 = float(os.getenv("K1"))
-        self.L = float(os.getenv("L"))
+        self.geometry = SteeringGeometry.from_config()
+        self.K1 = self.geometry.pivot_track
+        self.L = self.geometry.wheelbase
         #接受车辆四轮速度
         self.create_subscription(JointState,"/car/joint_state",self.joint_analyzer,qos_profile_default)
         self.wheel_speed = {}
         self.fl_v = None
         self.fr_v = None
+        self.rl_v = None
+        self.rr_v = None
         self.front_sim_torque = 0.0
         self.turning_radius = float("inf")
 
@@ -50,14 +48,21 @@ class AchermannSimulatorNode(Node):
         self.sim_front_speed_handle = self.create_publisher(Float64,'/car/sim_front_velocity',qos_profile_default)
         #发布循环
         self.create_timer(0.02,self.main_loop)
+        #发布左右后电机速度
+        self.rlv_pub = self.create_publisher(Float64,'/car/rear_left_velocity',qos_profile_default)
+        self.rrv_pub = self.create_publisher(Float64,'/car/rear_right_velocity',qos_profile_default)
+
 
     def joint_analyzer(self,msg: JointState):
         self.wheel_speed.update(zip(msg.name, msg.velocity))
         self.fl_v = self.wheel_speed.get('front_left_steering_wheel_wheel_joint')
         self.fr_v = self.wheel_speed.get('front_right_steering_wheel_wheel_joint')
-
+        self.rl_v = self.wheel_speed.get('rear_left_wheel_joint')
+        self.rr_v = self.wheel_speed.get('rear_right_wheel_joint') 
     def turning_radius_receiver(self,msg):
-        self.turning_radius = msg.data
+        radius = self.geometry.clamp_radius(msg.data)
+        if radius is not None:
+            self.turning_radius = radius
 
     def front_torque_receiver(self,msg):
         self.front_sim_torque = msg.data
@@ -96,6 +101,10 @@ class AchermannSimulatorNode(Node):
         rsa_msg.data = right_steering_angle
         self.right_steering_handle.publish(rsa_msg)
 
+        if self.rl_v is not None:
+            self.rlv_pub.publish(Float64(data=self.rl_v))
+        if self.rr_v is not None:
+            self.rrv_pub.publish(Float64(data=self.rr_v))
     def main_loop(self):
         self.differential_simulator()
 

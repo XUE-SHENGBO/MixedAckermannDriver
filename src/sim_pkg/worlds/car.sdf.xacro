@@ -26,9 +26,10 @@
     <xacro:property name="friction1" value="1"/><!--轮子转动方向的滑动摩擦系数-->
     <xacro:property name="friction2" value="1"/><!--轮子切向方向的滑动摩擦系数-->
     <!--组合参数-->
-    <xacro:property name="K1" value="2.8"/><!--前轮轮距-->
+    <xacro:property name="K1" value="2"/><!--前轮轮距-->
     <xacro:property name="K2" value="2.8"/><!--后轮轮距-->
     <xacro:property name="L" value="3"/><!--轴距-->
+    <xacro:property name="K3" value="0.4"/><!--单边转向架宽度-->
     <!--因变量========================================================-->
     <!-- 组合尺寸 -->
     <xacro:property name="body_size"
@@ -66,6 +67,18 @@
                 <material>
                     <ambient>0.1 0.1 0.1 1</ambient>
                     <diffuse>0.1 0.1 0.1 1</diffuse>
+                </material>
+            </visual>
+            <visual name="'marker">
+                <pose>0 0 0 ${pi/2} 0 0</pose>
+                <geometry>
+                    <box>
+                        <size>${2*wheel_r-0.5} 0.5 ${wheel_w+0.1}</size>
+                    </box>
+                </geometry>
+                <material>
+                    <ambient>1 1 1 1</ambient>
+                    <diffuse>1 1 1 1</diffuse>
                 </material>
             </visual>
             <collision name="${name}_collision">
@@ -113,7 +126,7 @@
     </xacro:macro>
     <!--前轮============================================-->
     <xacro:macro name="steering_wheel" params="name parent x side torque_limit">
-        <xacro:wheel name="${name}_steering_wheel" parent="${name}_adapter" x="${x}" track="${K1}" side="${side}" torque_limit="${torque_limit}"/>
+        <xacro:wheel name="${name}_steering_wheel" parent="${name}_adapter" x="${x}" track="${K1+K3*2}" side="${side}" torque_limit="${torque_limit}"/>
 
         <xacro:property name="lower_limit" value="${-steering_inward_limit if side == 1 else -steering_outward_limit}"/>
         <xacro:property name="upper_limit" value="${steering_outward_limit if side == 1 else steering_inward_limit}"/>
@@ -123,7 +136,7 @@
             <visual name="${name}_adapter_visual">
                 <geometry>
                     <box>
-                        <size>0.3 0.3 0.3</size>
+                        <size>0.5 0.5 0.5</size>
                     </box>
                 </geometry>
                 <material>
@@ -135,7 +148,7 @@
         <joint name="${name}_steering_joint" type="revolute">
             <parent>${parent}</parent>
             <child>${name}_adapter</child>
-            <pose>0 0 0.1 0 0 0</pose>
+            <pose>0 0 0 0 0 0</pose>
             <axis>
                 <xyz>0 0 1</xyz>
                 <limit>
@@ -177,8 +190,8 @@
                         </box>
                     </geometry>
                     <material>
-                        <ambient>0.9 0.9 0.9 1</ambient>
-                        <diffuse>0.9 0.9 0.9 1</diffuse>
+                        <ambient>0.9 0.9 0.9 0.5</ambient>
+                        <diffuse>0.9 0.9 0.9 0.5</diffuse>
                     </material>
                 </visual>
                 <collision name="body_collision">

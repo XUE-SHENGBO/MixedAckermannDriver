@@ -15,8 +15,13 @@ ros2 launch sim_pkg sim.launch.py
 ```bash
 #启动控制器,阿卡曼模拟器和键盘控制
 source install/setup.bash
-ros2 launch driver_pkg driver.launch.py
+ros2 launch driver_pkg driver.launch.py acc:=1.0
 ```
+键盘窗口中，按住 W/S 发送正/负加速度，I/K 每次调整 0.1 m/s²。
+松开、同时按住 W 和 S 或按空格时清零驱动扭矩，车辆滑行。
+A/D 转向，O/L 调整转弯半径，1/2/3 切换四驱、前驱和后驱。
+加速度通过 `/car/target_acc` 下发，实际加速度受路面和车辆动力学影响。
+
 ## 结构
 模拟器和桥接器在`sim_pkg`
 `driver_pkg`里面的AckermannSim管:
