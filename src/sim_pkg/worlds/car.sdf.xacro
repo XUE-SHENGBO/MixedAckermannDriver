@@ -198,16 +198,23 @@
         </model>    
         <!--地面=======================================================================-->
 
+        <light name="sun" type="directional">
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <direction>-0.5 0.3 -1</direction>
+        </light>
+        <xacro:property name="ground_uri" value="ground.png"/>
+        <xacro:property name="ground_height" value="1.5"/>
         <model name="ground">
             <static>true</static>
 
             <link name="ground">
                 <collision name="ground_collision">
                     <geometry>
-                        <plane>
-                            <normal>0 0 1</normal>
-                            <size>100 100</size>
-                        </plane>
+                        <heightmap>
+                            <uri>${ground_uri}</uri>
+                            <size>100 100 ${ground_height}</size>
+                            <pos>0 0 0</pos>
+                        </heightmap>
                     </geometry>
                     <surface>
                         <friction>
@@ -220,10 +227,16 @@
                 </collision>                    
                 <visual name="ground_visual">
                     <geometry>
-                        <plane>
-                            <normal>0 0 1</normal>
-                            <size>100 100</size>
-                        </plane>
+                        <heightmap>
+                            <uri>${ground_uri}</uri>
+                            <size>100 100 ${ground_height}</size>
+                            <pos>0 0 0</pos>
+                            <texture>
+                                <size>10</size>
+                                <diffuse>terrain_diffuse.png</diffuse>
+                                <normal>terrain_normal.png</normal>
+                            </texture>
+                        </heightmap>
                     </geometry>
                     <material>
                         <ambient>1 1 1 1</ambient>
@@ -232,6 +245,7 @@
                 </visual>                
             </link>
         </model>
+
         <!--模型止=================================================================-->
     </world>
     
