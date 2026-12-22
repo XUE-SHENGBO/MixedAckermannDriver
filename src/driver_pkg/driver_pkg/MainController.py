@@ -76,13 +76,14 @@ class MainControllerNode(Node):
 
         self.geometry = SteeringGeometry.from_config()
         self.K1 = self.geometry.pivot_track
+        self.K2 = float(os.getenv('K2'))
         self.L = self.geometry.wheelbase
         self.I = float(os.getenv('I'))
         self.M = float(os.getenv('TOT_M'))
         self.COM = float(os.getenv("COM"))
         self.BODY_MASS = float(os.getenv("BODY_MASS"))
         self.WHEEL_MASS = float(os.getenv('WHEEL_MASS'))
-
+        self.FRONT_WHEEL_TORQUE_LIMIT = float(os.getenv("FRONT_WHEEL_TORQUE_LIMIT"))
 
 
         self.wheel_r = float(os.getenv('WHEEL_R'))
@@ -149,9 +150,10 @@ class MainControllerNode(Node):
 
     def torque_analyzer(self):
         """返回前桥、左后轮和右后轮的加速度前馈扭矩 (N·m)。"""
-        front_share = FRONT_SHARE[self.mode]
+        front_share = FRONT_SHARE[self.mode]#读取前桥驱动力占比
+
         # 将所有力臂除以转弯半径的绝对值。直行时曲率为零，各比值均为 1。
-        curvature = abs(1.0 / self.target_radius)
+        curvature = abs(1.0 / self.target_radius)#曲率
         half_track = self.K1 * curvature / 2
         lateral = self.L * curvature
         # 前轮等扭矩，内外轮相对转向轴的偏移 ±K3 在平均力臂中抵消。
@@ -161,15 +163,33 @@ class MainControllerNode(Node):
         rear_ratio = 1.0
         com_ratio = np.hypot(1.0, (self.COM + self.L / 2) * curvature)
         lever = front_share * front_ratio + (1 - front_share) * rear_ratio
-        force = (self.M * com_ratio + self.I * curvature**2 / com_ratio) * self.target_acc / lever
-        torque = force * self.wheel_r
+        force = (self.M * com_ratio + self.I * curvature**2 / com_ratio) * self.target_acc / lever#计算总驱动力
+        torque = force * self.wheel_r #计算总扭力
+
         rear = (1 - front_share) * torque / 2
         return front_share * torque, rear, rear
 
+    def torque_stacker(self):
+        tot_force = self.M * self.target_acc
+        tot_torque = tot_force * self.wheel_r
+
+        limit = self.FRONT_WHEEL_TORQUE_LIMIT * 0.75
+        front_torque = np.clip(tot_torque, -limit, limit)
+
+        tot_rear_torque = tot_torque - front_torque
+
+        curvature = 1.0 / self.target_radius
+        offset = self.K2 * curvature / 2
+
+        rear_left_torque = tot_rear_torque * (1 - offset) / 2
+        rear_right_torque = tot_rear_torque * (1 + offset) / 2
+        
+        return front_torque,rear_left_torque,rear_right_torque
     def main_loop(self):
         # 加速度模式直接输出前馈扭矩，松键时不使用零速 PID 制动。
-        front, left, right = self.torque_analyzer()
-        
+        #front, left, right = self.torque_analyzer()
+        front,left,right = self.torque_stacker()
+
         self.front_torque_handle.publish(Float64(data=float(front)))
         self.rear_left_torque_handle.publish(Float64(data=float(left)))
         self.rear_right_torque_handle.publish(Float64(data=float(right)))
